@@ -18,9 +18,9 @@ If `wasmtime` is not in `PATH`, you can override it with:
 ```bash
 export WASMTIME_BIN=/absolute/path/to/wasmtime
 ```
-NOTE: Since for now runWasm task is no configuration cache friendly, IntelliJ IDEA
-may refuse to run the task with Gradle interface. Use CLI command.
-`runWasm` itself executes the Wasm binary with `wasmtime`, not with Node.js.
+NOTE: For me, IntelliJ IDEA Gradle module refused to locate wasmtime binary, so I had to write it down
+directly to Run Configuration through UI. I don't know the reason, and hope that for you
+gool old export will work fine.
 
 ## Run
 
