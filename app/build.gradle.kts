@@ -8,7 +8,6 @@
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsExec
 import org.gradle.api.tasks.Exec
-import org.gradle.process.CommandLineArgumentProvider
 
 plugins {
     alias(libs.plugins.detekt)
@@ -51,18 +50,22 @@ tasks.register<Exec>("runWasm") {
     notCompatibleWithConfigurationCache("Interactive Wasmtime execution is configured dynamically from task outputs.")
 
     val nodeRunTask = tasks.named<NodeJsExec>("wasmWasiNodeProductionRun")
-    dependsOn(nodeRunTask)
     val nodeMjsFile = nodeRunTask.flatMap { it.inputFileProperty }
     val wasmFile = nodeMjsFile.map { regularFile ->
         regularFile.asFile.parentFile.resolve("${regularFile.asFile.nameWithoutExtension}.wasm")
     }
     val workingDirectory = nodeMjsFile.map { it.asFile.parentFile }
+    dependsOn(
+        project.provider { nodeRunTask.get().taskDependencies }
+    )
 
     val configuredWasmtime = providers.environmentVariable("WASMTIME_BIN").orNull
     val wasmtimeExecutable = configuredWasmtime ?: "wasmtime"
 
     executable = wasmtimeExecutable
-    argumentProviders.add(CommandLineArgumentProvider {
+    inputs.property("wasmFile", wasmFile)
+
+    doFirst {
         val wasmBinary = wasmFile.get()
         check(wasmBinary.exists()) {
             "Wasm binary not found at ${wasmBinary.absolutePath}."
@@ -72,7 +75,7 @@ tasks.register<Exec>("runWasm") {
                 "WASMTIME_BIN points to a missing file: $configuredWasmtime"
             }
         }
-        listOf(
+        args(
             "run",
             "-C", "compiler=cranelift",
             "-W", "gc=y",
@@ -81,9 +84,6 @@ tasks.register<Exec>("runWasm") {
             "-W", "exceptions=y",
             wasmBinary.absolutePath,
         )
-    })
-
-    doFirst {
         workingDir(workingDirectory.get())
         environment("RUST_BACKTRACE", "full")
     }
