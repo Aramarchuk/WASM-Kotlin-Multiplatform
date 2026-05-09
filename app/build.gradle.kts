@@ -6,7 +6,9 @@
  * For more details on building Java & JVM projects, please refer to https://docs.gradle.org/9.4.0/userguide/building_java_projects.html in the Gradle documentation.
  */
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsExec
 import org.gradle.api.tasks.Exec
+import org.gradle.process.CommandLineArgumentProvider
 
 plugins {
     alias(libs.plugins.detekt)
@@ -46,40 +48,45 @@ detekt {
 }
 
 tasks.register<Exec>("runWasm") {
-    dependsOn("assemble")
+    notCompatibleWithConfigurationCache("Interactive Wasmtime execution is configured dynamically from task outputs.")
 
-    val wasmFile = layout.buildDirectory.file(
-        "compileSync/wasmWasi/main/productionExecutable/kotlin/WASM-Kotlin-Multiplatform-app.wasm"
-    ).get().asFile
+    val nodeRunTask = tasks.named<NodeJsExec>("wasmWasiNodeProductionRun")
+    dependsOn(nodeRunTask)
+    val nodeMjsFile = nodeRunTask.flatMap { it.inputFileProperty }
+    val wasmFile = nodeMjsFile.map { regularFile ->
+        regularFile.asFile.parentFile.resolve("${regularFile.asFile.nameWithoutExtension}.wasm")
+    }
+    val workingDirectory = nodeMjsFile.map { it.asFile.parentFile }
+
     val configuredWasmtime = providers.environmentVariable("WASMTIME_BIN").orNull
-    val wasmtimeExecutable = configuredWasmtime
-        ?: sequenceOf(
-            "wasmtime",
-            "${System.getProperty("user.home")}/.wasmtime/bin/wasmtime",
-            "/usr/local/bin/wasmtime",
-            "/usr/bin/wasmtime",
-        ).map { file(it) }.firstOrNull { it.exists() }?.absolutePath
-        ?: "wasmtime"
+    val wasmtimeExecutable = configuredWasmtime ?: "wasmtime"
+
+    executable = wasmtimeExecutable
+    argumentProviders.add(CommandLineArgumentProvider {
+        val wasmBinary = wasmFile.get()
+        check(wasmBinary.exists()) {
+            "Wasm binary not found at ${wasmBinary.absolutePath}."
+        }
+        if (configuredWasmtime != null) {
+            check(file(configuredWasmtime).exists()) {
+                "WASMTIME_BIN points to a missing file: $configuredWasmtime"
+            }
+        }
+        listOf(
+            "run",
+            "-C", "compiler=cranelift",
+            "-W", "gc=y",
+            "-W", "function-references=y",
+            "-W", "reference-types=y",
+            "-W", "exceptions=y",
+            wasmBinary.absolutePath,
+        )
+    })
 
     doFirst {
-        check(wasmFile.exists()) {
-            "Wasm binary not found at ${wasmFile.absolutePath}. Build the wasmWasi executable first."
-        }
-        check(file(wasmtimeExecutable).exists() || wasmtimeExecutable == "wasmtime") {
-            "wasmtime is not installed or not discoverable. Set WASMTIME_BIN or install it from https://docs.wasmtime.dev/cli-install.html"
-        }
+        workingDir(workingDirectory.get())
+        environment("RUST_BACKTRACE", "full")
     }
-
-    commandLine(
-        wasmtimeExecutable,
-        "run",
-        "-C", "compiler=cranelift",
-        "-W", "gc=y",
-        "-W", "function-references=y",
-        "-W", "reference-types=y",
-        "-W", "exceptions=y",
-        wasmFile.absolutePath,
-    )
 
     standardInput = System.`in`
     standardOutput = System.out
