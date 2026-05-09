@@ -6,7 +6,64 @@
  * For more details on building Java & JVM projects, please refer to https://docs.gradle.org/9.4.0/userguide/building_java_projects.html in the Gradle documentation.
  */
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
-import org.gradle.api.tasks.Exec
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+import org.gradle.work.DisableCachingByDefault
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
+
+@DisableCachingByDefault(because = "Interactive run task has no cacheable outputs.")
+abstract class WasmtimeRunTask @Inject constructor(
+    private val execOperations: ExecOperations,
+) : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val wasmArtifacts: ConfigurableFileCollection
+
+    @get:Input
+    abstract val wasmtimeExecutable: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val configuredWasmtimePath: Property<String>
+
+    @TaskAction
+    fun runBinary() {
+        val wasmBinary = wasmArtifacts.asFileTree.files.singleOrNull { file -> file.extension == "wasm" }
+            ?: error("Unable to locate the optimized Wasm binary in declared task outputs.")
+
+        configuredWasmtimePath.orNull?.let { configuredPath ->
+            require(project.file(configuredPath).exists()) {
+                "WASMTIME_BIN points to a missing file: $configuredPath"
+            }
+        }
+
+        execOperations.exec {
+            executable = wasmtimeExecutable.get()
+            args(
+                "run",
+                "-C", "compiler=cranelift",
+                "-W", "gc=y",
+                "-W", "function-references=y",
+                "-W", "reference-types=y",
+                "-W", "exceptions=y",
+                wasmBinary.absolutePath,
+            )
+            workingDir = wasmBinary.parentFile
+            environment("RUST_BACKTRACE", "full")
+            standardInput = System.`in`
+            standardOutput = System.out
+            errorOutput = System.err
+        }
+    }
+}
 
 plugins {
     alias(libs.plugins.detekt)
@@ -45,47 +102,12 @@ detekt {
     )
 }
 
-tasks.register<Exec>("runWasm") {
-    notCompatibleWithConfigurationCache("Interactive Wasmtime execution is configured dynamically from task outputs.")
-
+tasks.register<WasmtimeRunTask>("runWasm") {
     val optimizedWasmTask = tasks.named("compileProductionExecutableKotlinWasmWasiOptimize")
-    val wasmFile = optimizedWasmTask.map { task ->
-        task.outputs.files.asFileTree.files.singleOrNull { file -> file.extension == "wasm" }
-            ?: error("Unable to locate the optimized Wasm binary in ${task.path} outputs.")
-    }
-    val workingDirectory = wasmFile.map { it.parentFile }
     dependsOn(optimizedWasmTask)
+    wasmArtifacts.from(optimizedWasmTask)
 
-    val configuredWasmtime = providers.environmentVariable("WASMTIME_BIN").orNull
-    val wasmtimeExecutable = configuredWasmtime ?: "wasmtime"
-
-    executable = wasmtimeExecutable
-    inputs.property("wasmFile", wasmFile)
-
-    doFirst {
-        val wasmBinary = wasmFile.get()
-        check(wasmBinary.exists()) {
-            "Wasm binary not found at ${wasmBinary.absolutePath}."
-        }
-        if (configuredWasmtime != null) {
-            check(file(configuredWasmtime).exists()) {
-                "WASMTIME_BIN points to a missing file: $configuredWasmtime"
-            }
-        }
-        args(
-            "run",
-            "-C", "compiler=cranelift",
-            "-W", "gc=y",
-            "-W", "function-references=y",
-            "-W", "reference-types=y",
-            "-W", "exceptions=y",
-            wasmBinary.absolutePath,
-        )
-        workingDir(workingDirectory.get())
-        environment("RUST_BACKTRACE", "full")
-    }
-
-    standardInput = System.`in`
-    standardOutput = System.out
-    errorOutput = System.err
+    val configuredWasmtime = providers.environmentVariable("WASMTIME_BIN")
+    configuredWasmtimePath.set(configuredWasmtime)
+    wasmtimeExecutable.set(configuredWasmtime.orElse("wasmtime"))
 }
