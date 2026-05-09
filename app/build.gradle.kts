@@ -6,7 +6,6 @@
  * For more details on building Java & JVM projects, please refer to https://docs.gradle.org/9.4.0/userguide/building_java_projects.html in the Gradle documentation.
  */
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
-import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsExec
 import org.gradle.api.tasks.Exec
 
 plugins {
@@ -49,15 +48,13 @@ detekt {
 tasks.register<Exec>("runWasm") {
     notCompatibleWithConfigurationCache("Interactive Wasmtime execution is configured dynamically from task outputs.")
 
-    val nodeRunTask = tasks.named<NodeJsExec>("wasmWasiNodeProductionRun")
-    val nodeMjsFile = nodeRunTask.flatMap { it.inputFileProperty }
-    val wasmFile = nodeMjsFile.map { regularFile ->
-        regularFile.asFile.parentFile.resolve("${regularFile.asFile.nameWithoutExtension}.wasm")
+    val optimizedWasmTask = tasks.named("compileProductionExecutableKotlinWasmWasiOptimize")
+    val wasmFile = optimizedWasmTask.map { task ->
+        task.outputs.files.asFileTree.files.singleOrNull { file -> file.extension == "wasm" }
+            ?: error("Unable to locate the optimized Wasm binary in ${task.path} outputs.")
     }
-    val workingDirectory = nodeMjsFile.map { it.asFile.parentFile }
-    dependsOn(
-        project.provider { nodeRunTask.get().taskDependencies }
-    )
+    val workingDirectory = wasmFile.map { it.parentFile }
+    dependsOn(optimizedWasmTask)
 
     val configuredWasmtime = providers.environmentVariable("WASMTIME_BIN").orNull
     val wasmtimeExecutable = configuredWasmtime ?: "wasmtime"
