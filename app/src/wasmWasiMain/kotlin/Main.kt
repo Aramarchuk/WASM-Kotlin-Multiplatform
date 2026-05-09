@@ -7,6 +7,7 @@ import kotlinx.io.Source
 import kotlinx.io.buffered
 import kotlinx.io.readLine
 
+@OptIn(ExperimentalWasmInterop::class)
 @WasmImport("wasi_snapshot_preview1", "fd_read")
 private external fun readFd(
     fd: Int,
@@ -66,8 +67,8 @@ private val stdin: Source = WasiStdinRawSource().buffered()
 private fun wasiReadLn(): String? = stdin.readLine()
 
 fun main() {
-    while (true) {
-        val input = wasiReadLn()
+    while(true) {
+        val input = wasiReadLn() ?: break
         println("Wasm received: $input")
     }
 }
