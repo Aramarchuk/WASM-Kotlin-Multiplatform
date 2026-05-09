@@ -6,6 +6,7 @@
  * For more details on building Java & JVM projects, please refer to https://docs.gradle.org/9.4.0/userguide/building_java_projects.html in the Gradle documentation.
  */
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.gradle.api.tasks.Exec
 
 plugins {
     alias(libs.plugins.detekt)
@@ -42,4 +43,45 @@ detekt {
         "src/wasmWasiMain/kotlin",
         "src/wasmWasiTest/kotlin",
     )
+}
+
+tasks.register<Exec>("runWasm") {
+    dependsOn("assemble")
+
+    val wasmFile = layout.buildDirectory.file(
+        "compileSync/wasmWasi/main/productionExecutable/kotlin/WASM-Kotlin-Multiplatform-app.wasm"
+    ).get().asFile
+    val configuredWasmtime = providers.environmentVariable("WASMTIME_BIN").orNull
+    val wasmtimeExecutable = configuredWasmtime
+        ?: sequenceOf(
+            "wasmtime",
+            "${System.getProperty("user.home")}/.wasmtime/bin/wasmtime",
+            "/usr/local/bin/wasmtime",
+            "/usr/bin/wasmtime",
+        ).map { file(it) }.firstOrNull { it.exists() }?.absolutePath
+        ?: "wasmtime"
+
+    doFirst {
+        check(wasmFile.exists()) {
+            "Wasm binary not found at ${wasmFile.absolutePath}. Build the wasmWasi executable first."
+        }
+        check(file(wasmtimeExecutable).exists() || wasmtimeExecutable == "wasmtime") {
+            "wasmtime is not installed or not discoverable. Set WASMTIME_BIN or install it from https://docs.wasmtime.dev/cli-install.html"
+        }
+    }
+
+    commandLine(
+        wasmtimeExecutable,
+        "run",
+        "-C", "compiler=cranelift",
+        "-W", "gc=y",
+        "-W", "function-references=y",
+        "-W", "reference-types=y",
+        "-W", "exceptions=y",
+        wasmFile.absolutePath,
+    )
+
+    standardInput = System.`in`
+    standardOutput = System.out
+    errorOutput = System.err
 }
