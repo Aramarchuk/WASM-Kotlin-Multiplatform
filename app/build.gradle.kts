@@ -25,6 +25,9 @@ kotlin {
     jvmToolchain(21)
 
     sourceSets {
+        commonMain.dependencies {
+            implementation(libs.kotlinx.io.core)
+        }
         commonTest.dependencies {
             implementation(kotlin("test"))
         }
