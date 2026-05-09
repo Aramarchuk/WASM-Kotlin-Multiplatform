@@ -20,7 +20,7 @@ export WASMTIME_BIN=/absolute/path/to/wasmtime
 ```
 NOTE: For me, IntelliJ IDEA Gradle module refused to locate wasmtime binary, so I had to write it down
 directly to Run Configuration through UI. I don't know the reason, and hope that for you
-gool old export will work fine.
+good old export will work fine.
 
 ## Run
 
